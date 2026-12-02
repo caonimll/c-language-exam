@@ -6,16 +6,13 @@ on:
       - github-pages-update.zip
       - .github/workflows/deploy-pages.yml
   workflow_dispatch:
-
 permissions:
   contents: read
   pages: write
   id-token: write
-
 concurrency:
   group: github-pages
   cancel-in-progress: true
-
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -24,17 +21,52 @@ jobs:
       url: ${{ steps.publish.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.15.0'
       - uses: actions/configure-pages@v5
-      - name: Unpack and verify the static site
+      - name: Restore the supplied exam and apply mobile styles
         run: |
-          unzip -q github-pages-update.zip -d site
-          test -s site/index.html
-          test -s site/c-compiler.js
-          test -s site/c-runtime.js
-          test -d site/images
+          unzip -q github-pages-update.zip -d bundle
+          node <<'NODE'
+          const fs = require('node:fs');
+          const zlib = require('node:zlib');
+          const {createHash} = require('node:crypto');
+          const sha = text => createHash('sha256').update(text).digest('hex');
+          const template = fs.readFileSync('bundle/index.html', 'utf8');
+          const payload = /^const PAYLOAD = "([^"]+)";\r?$/m;
+          const match = template.match(payload);
+          if (!match) throw new Error('The exam payload is missing');
+          const data = JSON.parse(zlib.gunzipSync(Buffer.from(match[1], 'base64')).toString('utf8'));
+          const restored = JSON.stringify(data, (_, value) =>
+            typeof value === 'string' ? value.replace(
+              /loading="lazy" decoding="async" src="\.\/images\/([a-f0-9]{24}\.(png|jpeg|gif|bmp))"/g,
+              (_, filename, mime) => 'src="data:image/' + mime + ';base64,' +
+                fs.readFileSync('bundle/images/' + filename).toString('base64') + '"'
+            ) : value
+          ).replace(/<\//g, '<\\/');
+          const gzip = zlib.gzipSync(Buffer.from(restored, 'utf8'), {level:9});
+          gzip[9] = 0x0a; // Match the original Windows-generated gzip header.
+          const original = template.replace(match[1], () => gzip.toString('base64'));
+          if (sha(original) !== '700584db9d415932853161844b3d4ec0d9e3222a0b4cb2f0a17461cebad69c99') {
+            throw new Error('The restored HTML does not match the supplied original');
+          }
+          const mobileCss = "@media (max-width: 640px) {\n  :root {\n    --phone-bottom: calc(116px + env(safe-area-inset-bottom, 0px));\n  }\n  .home, .result {padding-inline: 12px}\n  .home {padding-bottom: 24px}\n  .hbar {gap: 9px}\n  .hbar .chip {min-height: 44px}\n  .hero {padding: 18px 0}\n  .hero h1 {font-size: clamp(21px, 6vw, 27px); line-height: 1.25}\n  .hero p, .act span, .sect p {font-size: 14px}\n  .pgrid {grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px}\n  .pcard {min-width: 0; min-height: 85px; padding: 10px}\n  .pcard .ft {display: block; font-size: 12px; line-height: 1.45}\n  .searchbox {min-width: 0; max-width: none}\n  .searchbox input {height: 44px; font-size: 16px}\n  .searchbox svg {top: 14px}\n  .resume {flex-wrap: wrap}\n  .resume > span:first-child {width: 100%}\n  .resume .btn {min-height: 44px}\n\n  .xbar {\n    height: auto; min-height: 58px; gap: 6px;\n    padding: calc(5px + env(safe-area-inset-top, 0px)) 8px 5px;\n  }\n  .xbar .back {width: 44px; height: 44px; flex: 0 0 44px}\n  .xbar .grow {display: none}\n  .xname {flex: 1; min-width: 0}\n  .xname b {max-width: none}\n  .xname span {display: block; max-width: none; white-space: normal; line-height: 1.35}\n  .xbar .timer {flex: none; padding-inline: 4px; font-size: 13px}\n  .xbar .btn {min-height: 44px; padding-inline: 9px; flex: none}\n  .xbody {padding: 10px 8px calc(var(--phone-bottom) + 16px)}\n  .qcard {min-width: 0; padding: 14px 12px; border-radius: 12px}\n  .qhead {flex-wrap: wrap; gap: 6px}\n  .flagbtn {height: 44px; min-width: 44px}\n  .qstem, .qopt {font-size: 16px}\n  .qimg {max-width: 100%; height: auto}\n  .qopt {gap: 8px; min-height: 48px; padding: 10px}\n  .qopt .tag {font-size: 11px}\n  .blank-answer {min-width: 0}\n  .blank-answer input, .codebox textarea, .run-input textarea {font-size: 16px}\n  .blank-answer input, .run-input summary {min-height: 44px}\n  .run-input summary {padding-block: 10px}\n  .codebox textarea {display: block; min-height: 220px; min-height: clamp(220px, 40dvh, 380px)}\n  .qcode, pre.code {max-width: 100%; min-width: 0}\n  pre.code {overflow-x: auto; overscroll-behavior-x: contain}\n  .verify-tools {display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))}\n  .verify-tools .btn, .qfoot .btn, .tab {min-height: 44px}\n  .verify-tools [data-act=\"run-c\"] {grid-column: 1 / -1; order: -1}\n  .verify-tools > label {grid-column: 1 / -1; min-width: 0; font-size: 14px}\n  .verify-tools input {display: block; width: 100%; min-height: 44px; font-size: 16px}\n  .tabs {gap: 10px; flex-wrap: wrap}\n\n  .xfoot {\n    height: auto; min-height: var(--phone-bottom);\n    display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px;\n    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));\n  }\n  .xfoot .btn {justify-content: center; min-height: 44px; padding: 4px 6px}\n  .xfoot [data-act=\"prev\"] {grid-column: 1 / 3}\n  .xfoot .pager {grid-column: 3 / 5; text-align: center}\n  .xfoot [data-act=\"next\"] {grid-column: 5 / 7}\n  .xfoot [data-act=\"toggle-view\"] {grid-column: 1 / 4}\n  .xfoot [data-act=\"sheet-toggle\"] {grid-column: 4 / 7}\n  .sheet.mobile {\n    left: 8px; right: 8px; bottom: var(--phone-bottom);\n    max-height: 55vh; max-height: 55dvh; overscroll-behavior: contain;\n  }\n  .sheet .n {min-height: 40px}\n  .paperrun .qcard {scroll-margin-top: 88px}\n  .toast {bottom: calc(var(--phone-bottom) + 10px); max-width: calc(100% - 24px)}\n  .rfoot {height: auto; min-height: 64px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px))}\n  .rfoot .btn {min-height: 44px}\n  .result {padding-bottom: calc(80px + env(safe-area-inset-bottom, 0px))}\n  .rhead .kv, .ritem .top, .revhead {flex-wrap: wrap}\n  .modal {padding: 12px}\n  .sheetbox {max-height: 86vh; max-height: 86dvh; overflow: auto; padding: 16px}\n}\n\n@media (max-width: 350px) {\n  .verify-tools {grid-template-columns: minmax(0, 1fr)}\n  .xbar .back {width: 40px; flex-basis: 40px}\n  .xbar .timer {font-size: 12px}\n}";
+          const marker = '@media(prefers-reduced-motion:reduce)';
+          const page = original.replace('initial-scale=1"', 'initial-scale=1,viewport-fit=cover"')
+            .replace(marker, () => mobileCss + '\n' + marker);
+          if (sha(page) !== '5b8e604a0e9aaa895d10fe3c232812f315b7a0ebc78b2b86ad0291dd0711847a') throw new Error('The mobile site does not match the locally verified HTML');
+          fs.mkdirSync('site');
+          fs.writeFileSync('site/index.html', page);
+          for (const name of ['c-compiler.js', 'c-runtime.js', 'c-runtime-LICENSE.txt']) {
+            fs.copyFileSync('bundle/' + name, 'site/' + name);
+          }
+          NODE
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
-      - name: Publish to GitHub Pages
+      - name: Publish the verified exam
         id: publish
         uses: actions/deploy-pages@v4
